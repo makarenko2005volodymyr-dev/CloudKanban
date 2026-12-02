@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cloud Kanban</title>
+<style>
+  * { box-sizing: border-box; } [hidden] { display: none !important; }
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f1f3f6; color: #1f2430; }
+  header { background: #2b3a67; color: #fff; padding: 14px 24px; display: flex; justify-content: space-between; align-items: center; }
+  main { max-width: 1000px; margin: 24px auto; padding: 0 16px; }
+  .card, .col { background: #fff; border-radius: 10px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+  input, button { font: inherit; padding: 9px 12px; border-radius: 6px; border: 1px solid #ccd; }
+  button { background: #3b5bdb; color: #fff; border: 0; cursor: pointer; }
+  button.link { background: none; color: #fff; text-decoration: underline; padding: 0; }
+  #auth { max-width: 340px; margin: 60px auto; display: grid; gap: 10px; }
+  #auth .row { display: flex; gap: 8px; } #auth .row button { flex: 1; }
+  #err { color: #c92a2a; min-height: 1.2em; }
+  #add { display: flex; gap: 8px; margin-bottom: 16px; } #add input { flex: 1; }
+  #board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 700px) { #board { grid-template-columns: 1fr; } }
+  .col { min-height: 260px; background: #e6e9f2; }
+  .col.over { outline: 2px dashed #3b5bdb; }
+  .col h3 { margin: 0 0 10px; }
+  .task { background: #fff; padding: 10px; border-radius: 8px; margin-bottom: 8px; cursor: grab; display: flex; justify-content: space-between; gap: 8px; box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  .task button { background: none; color: #c92a2a; padding: 0 4px; font-size: 18px; }
+</style>
+</head>
+<body>
+<header><strong>☁ Cloud Kanban</strong><span id="who"></span></header>
+<main>
+  <div id="auth" class="card">
+    <h3 style="margin:0">Вхід / реєстрація</h3>
+    <input id="name" placeholder="Ім'я користувача">
+    <input id="pwd" type="password" placeholder="Пароль (від 6 символів)">
+    <div class="row"><button onclick="auth('login')">Увійти</button><button onclick="auth('register')">Реєстрація</button></div>
+    <div id="err"></div>
+  </div>
+  <div id="app" hidden>
+    <div id="add"><input id="title" placeholder="Нова задача..." onkeydown="if(event.key==='Enter')addTask()"><button onclick="addTask()">Додати</button></div>
+    <div id="board"></div>
+  </div>
+</main>
+<script>
+const COLS = { todo: "📝 До виконання", doing: "⚙️ В роботі", done: "✅ Готово" };
+let tasks = [];
+
+async function api(url, method = "GET", body) {
+  const r = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const data = r.status === 204 ? null : await r.json();
+  if (!r.ok) throw new Error((data && data.error) || "Помилка");
+  return data;
+}
+
+async function auth(kind) {
+  try {
+    await api("/api/" + kind, "POST", { name: document.getElementById("name").value, password: pwd.value });
+    start();
+  } catch (e) { err.textContent = e.message; }
+}
+
+async function start() {
+  try {
+    const me = await api("/api/me");
+    document.getElementById("auth").hidden = true;
+    document.getElementById("app").hidden = false;
+    who.innerHTML = me.name + ' · <button class="link" onclick="logout()">Вийти</button>';
+    tasks = await api("/api/tasks");
+    render();
+  } catch { /* не авторизований — лишається форма входу */ }
+}
+
+async function logout() { await api("/api/logout", "POST"); location.reload(); }
+
+async function addTask() {
+  if (!title.value.trim()) return;
+  tasks.push(await api("/api/tasks", "POST", { title: title.value }));
+  title.value = "";
+  render();
+}
+
+function render() {
+  const board = document.getElementById("board");
+  board.innerHTML = "";
+  for (const [status, label] of Object.entries(COLS)) {
+    const col = document.createElement("div");
+    col.className = "col";
+    col.innerHTML = `<h3>${label}</h3>`;
+    col.ondragover = e => { e.preventDefault(); col.classList.add("over"); };
+    col.ondragleave = () => col.classList.remove("over");
+    col.ondrop = async e => {
+      e.preventDefault(); col.classList.remove("over");
+      const id = +e.dataTransfer.getData("id");
+      const t = tasks.find(x => x.id === id);
+      if (t && t.status !== status) { t.status = status; render(); await api("/api/tasks/" + id, "PATCH", { status }); }
+    };
+    for (const t of tasks.filter(t => t.status === status)) {
+      const el = document.createElement("div");
+      el.className = "task"; el.draggable = true;
+      el.ondragstart = e => e.dataTransfer.setData("id", t.id);
+      const span = document.createElement("span"); span.textContent = t.title;   // textContent захищає від XSS
+      const del = document.createElement("button"); del.textContent = "×";
+      del.onclick = async () => { await api("/api/tasks/" + t.id, "DELETE"); tasks = tasks.filter(x => x.id !== t.id); render(); };
+      el.append(span, del); col.append(el);
+    }
+    board.append(col);
+  }
+}
+start();
+</script>
+</body>
+</html>
